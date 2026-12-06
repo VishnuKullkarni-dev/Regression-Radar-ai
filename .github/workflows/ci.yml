@@ -1,0 +1,121 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Install project and development dependencies
+        run: |
+          python -m venv .ci-venv
+          .ci-venv/bin/python -m pip install -e ".[dev,api,ai]" pip-audit==2.10.1
+
+      - name: Lint Python
+        run: .ci-venv/bin/ruff check src tests
+
+      - name: Test with branch coverage
+        run: >-
+          .ci-venv/bin/python -m pytest --cov=regression_radar --cov-branch --cov-report=term-missing
+          --cov-fail-under=80
+
+      - name: Audit Python dependencies
+        run: .ci-venv/bin/python -m pip_audit
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Install UI dependencies
+        working-directory: ui
+        run: npm ci
+
+      - name: Audit UI dependencies
+        working-directory: ui
+        run: npm audit --audit-level=high
+
+      - name: Lint UI
+        working-directory: ui
+        run: npm run lint
+
+      - name: Test UI journeys
+        working-directory: ui
+        run: npm test
+
+      - name: Build UI
+        working-directory: ui
+        run: npm run build
+
+  container-runtime:
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      REGRESSION_RADAR_API_TOKEN: ci-only-validation-token
+      REGRESSION_RADAR_REPO_ROOT: ${{ github.workspace }}
+      LOG_LEVEL: warning
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate Compose and build/run local containers
+        run: |
+          docker compose config --quiet
+          docker compose up --build --detach --wait --wait-timeout 120
+          curl --fail --silent http://127.0.0.1:8000/ready
+          curl --fail --silent http://127.0.0.1:5173/health
+          curl --fail --silent http://127.0.0.1:5173/ | grep -q "Regression Radar"
+          curl --fail --silent http://127.0.0.1:5173/api/v1/config | grep -q "weights"
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --request POST http://127.0.0.1:5173/api/v1/analyze \
+            --header 'Content-Type: application/json' --data '{"repo_path":"/repos"}')
+          test "$status" = "401"
+          authenticated_status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --request POST http://127.0.0.1:5173/api/v1/analyze \
+            --header 'Authorization: Bearer ci-only-validation-token' \
+            --header 'Content-Type: application/json' \
+            --data '{"repo_path":"/repos/__codex_auth_smoke_missing__"}')
+          test "$authenticated_status" = "400"
+
+      - name: Stop local containers
+        if: always()
+        run: docker compose down
