@@ -4,70 +4,90 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
 
-permissions:
-  contents: read
-  pull-requests: write
+permissions: {}
 
 jobs:
   analyze-pr-risk:
+    if: vars.REGRESSION_RADAR_PILOT_ENABLED == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
-      - name: Checkout PR head with full history
-        uses: actions/checkout@v4
+      - name: Checkout trusted analyzer from PR base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: tool
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Checkout PR merge commit as data
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: target
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
 
-      - name: Install Regression Radar
-        run: |
-          pip install --upgrade pip
-          pip install .
+      - name: Install trusted Regression Radar
+        run: python -m pip install ./tool
 
-      - name: Run Regression Radar Analysis
+      - name: Run report-only analysis
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: |
-          rr analyse . \
-            --base origin/${{ github.base_ref }} \
-            --head HEAD \
-            --format markdown \
-            --output report.md
+          BASE_REF: ${{ github.base_ref }}
+        run: >-
+          rr analyse "$GITHUB_WORKSPACE/target"
+          --base "origin/$BASE_REF"
+          --head HEAD
+          --format markdown
+          --output "$GITHUB_WORKSPACE/report.md"
+          --no-ai
 
-      - name: Publish or Update PR Comment
-        uses: actions/github-script@v7
+      - name: Upload analysis report
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: regression-radar-report
+          path: report.md
+          if-no-files-found: error
+          retention-days: 1
+
+  comment-report:
+    needs: analyze-pr-risk
+    if: >-
+      vars.REGRESSION_RADAR_PILOT_ENABLED == 'true' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Download analysis report
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: regression-radar-report
+
+      - name: Publish or update report-only comment
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const fs = require('fs');
-            const reportContent = fs.readFileSync('report.md', 'utf8');
             const marker = '<!-- regression-radar-comment -->';
-            const body = `${marker}\n${reportContent}`;
-
-            const { data: comments } = await github.rest.issues.listComments({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: context.issue.number,
-            });
-
-            const botComment = comments.find(comment =>
-              comment.body.includes(marker)
+            const report = fs.readFileSync('report.md', 'utf8');
+            const body = `${marker}\n${report.slice(0, 60000)}`;
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const { data: comments } = await github.rest.issues.listComments({ owner, repo, issue_number });
+            const existing = comments.find(comment =>
+              comment.user?.type === 'Bot' && comment.body?.includes(marker)
             );
-
-            if (botComment) {
-              await github.rest.issues.updateComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                comment_id: botComment.id,
-                body: body
-              });
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
             } else {
-              await github.rest.issues.createComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: context.issue.number,
-                body: body
-              });
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
             }
