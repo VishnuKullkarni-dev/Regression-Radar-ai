@@ -162,3 +162,7 @@ No architecture decision changed. The missing `origin/main` status was caused by
 ## Final release verification note — 2026-12-06
 
 No architecture decision changed. Final local checks passed (backend 124 passed/2 skipped/82% branch coverage; Ruff, pip check, seven UI tests, lint/build). Container validation, current vulnerability audits, digest pinning and M0 approvals remain external blockers. The API remains loopback-only and pilot disabled. Full evidence is in `tracker.md`, `PLAN.md`, `BUGS.md`, and `LOG.md`.
+
+## Local commit organization — 2026-12-06
+
+The verified implementation and documentation changes were organized into focused local Conventional Commits. This records history organization only; no architecture decision changed, and nothing was pushed. See `LOG.md` and `tracker.md` for commit and release verification evidence.
