@@ -146,3 +146,7 @@ Docker/Compose, actionlint and current dependency audit tooling are unavailable;
 ### Local Git completion
 
 Created 22 focused, non-empty Conventional Commits, then committed the final audit record as commit 23. Final pre-closeout verification confirmed all earlier groups were non-empty, commit subjects followed Conventional Commit form, `main` tracked the verified `origin/main` SHA, and the worktree/index were clean. The final record is committed locally only; no push was made.
+
+## Remote release gate — 2026-12-07
+
+Read-only verification confirms destination `origin/main` and `upstream/main` at `bba70893aef3bf8b3f00e9451d08be2d7f94e64d`, which is the merge base of local `main`; 23 local commits are a fast-forward. Current destination Actions runs could not be queried (GitHub API HTTP 403 rate limit). The committed CI workflow runs on push to `main` or pull request. Await explicit push authorization; then use `git push origin main` and inspect checks for the resulting exact head SHA. Do not enable the pilot or deploy; M0 approvals and container/security evidence remain gates.

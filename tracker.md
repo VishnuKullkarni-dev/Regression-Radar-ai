@@ -203,3 +203,10 @@ After the final CI/runbook edits: Python 3.14.6 backend full suite **124 passed,
 ### Local commit completion
 
 The completed changes were organized into 22 focused, non-empty Conventional Commits; each staged group passed `git diff --cached --check`. Final history verification showed a clean index/worktree and `main` ahead of verified `origin/main`. This tracker closeout is the 23rd commit. No push was made.
+
+## Remote release verification — 2026-12-07
+
+- Read-only `git ls-remote origin refs/heads/main` returned `bba70893aef3bf8b3f00e9451d08be2d7f94e64d`; the local `origin/main` tracking ref and `merge-base(origin/main, main)` are the same SHA. `git rev-list --count origin/main..main` reports 23, so local `main` is a strict fast-forward with no remote-only commits as of this check. The read-only source query also returned that SHA for `upstream/main`.
+- Verified 23 non-empty commits in the local range; `git diff --check origin/main..main` passed. Destination URL and tracking config are correct. No push was performed. A fetch/push credential or destination write permission was not established by `ls-remote`.
+- Destination Actions API query returned HTTP 403 rate limit; current hosted run status is unverified. Docker, Compose, GitHub CLI, and actionlint are unavailable locally; no container or hosted workflow check is claimed.
+- The current CI workflow is committed on local `main` and triggers on push to `main` or pull request. After explicit push authorization, `git push origin main` will request publication and trigger the push workflow if repository policy permits it. API/UI remain loopback-only; pilot stays disabled; M0 approvals remain outstanding.

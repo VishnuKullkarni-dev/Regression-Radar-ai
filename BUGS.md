@@ -1,6 +1,6 @@
 # Regression Radar — Open Issues
 
-Updated: 2026-12-06. This file tracks verified unresolved issues; M0 approval blockers are maintained in `tracker.md`.
+Updated: 2026-12-07. This file tracks verified unresolved issues; M0 approval blockers are maintained in `tracker.md`.
 
 | ID | Priority | Status | Evidence | Next action |
 |---|---|---|---|---|
@@ -21,5 +21,7 @@ Updated: 2026-12-06. This file tracks verified unresolved issues; M0 approval bl
 | B-IMG-01 | P1 | BLOCKED for release — base tags mutable | Dockerfiles still use `python:3.11-slim`, `node:24-alpine`, and `nginxinc/nginx-unprivileged:stable-alpine`. Official Docker Hub metadata was consulted, but digest/platform metadata snapshots conflicted; no authoritative target manifest was validated and local image builds are unavailable. | From a Docker-enabled environment, resolve full index digests for the approved target platform from the registry manifest API, review provenance/advisories, pin, build and smoke-test all images. |
 | B-OBS-01 | P2 | Local observability present; shared observability blocked | Code/config inspection confirms liveness/readiness, stdout/stderr, loopback-only services and bounded 10 MB × 3 JSON-file rotation. No external metrics, dashboards, alerts or centralized log export are configured. Existing debug Git logs can include local command/path values. | Keep debug level off outside local development; if a shared deployment is approved, define structured event fields, privacy limits, metrics/alerts and an owner first. |
 | B-ENV-01 | P2 | Resolved | `.env.example` advertised `WEIGHTS_CONFIG`, but scoring ignored it. Config loader now honors it; test passes. Required API token example is blank and Compose requires it. | Keep `.env` local; verify custom config path is container-visible under `/repos`. |
+| B-REMOTE-01 | P0 | Fast-forward verified; publication unauthorized | Destination and source main SHA bba70893aef3bf8b3f00e9451d08be2d7f94e64d matches origin/main and the merge base; local main contains 23 commits. Read-only access does not prove write permission. | Wait for explicit push authorization; run git push origin main, then verify the resulting Actions head SHA and all jobs. |
+| B-CI-02 | P1 | Hosted run status unavailable | Actions API returned HTTP 403 rate limit. GitHub CLI and local Docker/Compose/actionlint are unavailable. | After authorized push, inspect destination Actions for the resulting SHA; validate containers in a Docker-enabled environment. |
 
 Latest final verification: **124 passed, 2 skipped, 82% branch-aware coverage** in 56.79 s; Ruff 0.17.4, pip check, UI suite (7 passed), UI lint/build passed. Docker/Compose config/build/runtime and current dependency audits remain blocked as recorded above.
