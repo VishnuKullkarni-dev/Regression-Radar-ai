@@ -1,0 +1,11 @@
+.git
+node_modules
+dist
+.env
+.env.*
+coverage
+*.log
+src/**/*.test.ts
+src/**/*.test.tsx
+src/test
+vitest.config.ts
