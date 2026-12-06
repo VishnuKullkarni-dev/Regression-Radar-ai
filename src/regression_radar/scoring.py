@@ -8,6 +8,7 @@ risk-prioritisation score with category classification.
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 from typing import Any
 
@@ -39,15 +40,19 @@ DEFAULT_THRESHOLDS = {
 def load_scoring_config(config_path: Path | None = None) -> dict[str, Any]:
     """Load scoring configuration from TOML file, falling back to defaults."""
     if config_path is None:
-        # Default location: configs/weights.toml relative to workspace or package
-        possible_paths = [
-            Path("configs/weights.toml"),
-            Path(__file__).resolve().parent.parent.parent / "configs" / "weights.toml",
-        ]
-        for p in possible_paths:
-            if p.exists():
-                config_path = p
-                break
+        configured_path = os.environ.get("WEIGHTS_CONFIG", "").strip()
+        if configured_path:
+            config_path = Path(configured_path).expanduser()
+        else:
+            # Default location: configs/weights.toml relative to workspace or package.
+            possible_paths = [
+                Path("configs/weights.toml"),
+                Path(__file__).resolve().parent.parent.parent / "configs" / "weights.toml",
+            ]
+            for p in possible_paths:
+                if p.exists():
+                    config_path = p
+                    break
 
     if config_path and config_path.exists():
         try:

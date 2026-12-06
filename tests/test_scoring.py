@@ -11,6 +11,7 @@ from regression_radar.scoring import (
     build_analysis_result,
     classify_risk,
     compute_risk_score,
+    load_scoring_config,
 )
 
 
@@ -25,6 +26,23 @@ def _make_signal(name: str, score: float, available: bool = True) -> SignalResul
 
 
 class TestScoringEngine:
+    def test_load_scoring_config_honors_environment_override(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        config = tmp_path / "custom-weights.toml"
+        config.write_text(
+            "[weights]\nhotspot = 0.1\ncochange = 0.2\ntestgap = 0.3\nownership = 0.4\n"
+            "[thresholds]\nlow = 0\nmedium = 25\nhigh = 55\ncritical = 85\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("WEIGHTS_CONFIG", str(config))
+
+        result = load_scoring_config()
+
+        assert result["weights"]["historical_hotspot"] == 0.1
+        assert result["weights"]["ownership"] == 0.4
+        assert result["thresholds"]["critical"] == 85
+
     def test_classify_risk_thresholds(self) -> None:
         assert classify_risk(15.0) == RiskCategory.LOW
         assert classify_risk(29.9) == RiskCategory.LOW
