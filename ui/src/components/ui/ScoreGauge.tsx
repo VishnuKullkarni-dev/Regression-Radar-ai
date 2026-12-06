@@ -27,8 +27,8 @@ export function ScoreGauge({ score, category, size = 140 }: ScoreGaugeProps) {
   const color = riskColor[category];
 
   return (
-    <div className="relative inline-flex items-center justify-center" style={{ width: size, height: size }}>
-      <svg width={size} height={size} style={{ transform: "rotate(135deg)" }}>
+    <div role="img" aria-label={`Risk score ${Math.round(score)} out of 100, ${category} risk`} className="relative inline-flex items-center justify-center" style={{ width: size, height: size }}>
+      <svg aria-hidden="true" width={size} height={size} style={{ transform: "rotate(135deg)" }}>
         {/* Track */}
         <circle
           cx={cx} cy={cy} r={r}

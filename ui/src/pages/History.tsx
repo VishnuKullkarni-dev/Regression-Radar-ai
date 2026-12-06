@@ -34,7 +34,7 @@ export function History() {
       <PageHeader onClear={clearRecords} />
       <Card>
         <CardHeader>
-          <div className="grid grid-cols-12 text-xs font-medium text-zinc-600 uppercase tracking-wide">
+          <div className="hidden grid-cols-12 text-xs font-medium text-zinc-600 uppercase tracking-wide sm:grid">
             <span className="col-span-5">Repository</span>
             <span className="col-span-3">Refs</span>
             <span className="col-span-2 text-right">Score</span>
@@ -82,20 +82,21 @@ function HistoryRow({ rec }: { rec: AnalysisRecord }) {
   const score = Math.round(rec.result.overall_score);
 
   return (
-    <div className="grid grid-cols-12 items-center px-5 py-3.5 hover:bg-white/[0.015] transition-colors">
-      <div className="col-span-5 min-w-0">
+    <div className="grid grid-cols-12 items-center gap-y-2 px-5 py-3.5 transition-colors hover:bg-white/[0.015] sm:gap-y-0">
+      <div className="col-span-12 min-w-0 sm:col-span-5">
         <span className="text-sm font-medium text-zinc-200 truncate block">{name}</span>
         <span className="text-xs text-zinc-700 font-mono truncate block">{rec.repo_path}</span>
       </div>
-      <div className="col-span-3 flex items-center gap-1 text-xs text-zinc-500 font-mono">
+      <div className="col-span-12 flex min-w-0 items-center gap-1 truncate font-mono text-xs text-zinc-500 sm:col-span-3">
         <GitBranch className="w-3 h-3 text-zinc-700" />
-        {rec.base_ref} → {rec.head_ref}
+        <span className="truncate"><span className="sm:hidden">Refs: </span>{rec.base_ref} → {rec.head_ref}</span>
       </div>
-      <div className="col-span-2 flex items-center justify-end gap-2.5">
+      <div className="col-span-6 flex items-center justify-start gap-2.5 sm:col-span-2 sm:justify-end">
+        <span className="text-[10px] text-zinc-600 sm:hidden">Score</span>
         <span className="text-sm font-bold font-mono text-white">{score}</span>
         <RiskBadge category={rec.result.risk_category} />
       </div>
-      <div className="col-span-2 text-right text-xs text-zinc-700">{time}</div>
+      <div className="col-span-6 text-right text-xs text-zinc-700 sm:col-span-2"><span className="sm:hidden">Time: </span>{time}</div>
     </div>
   );
 }

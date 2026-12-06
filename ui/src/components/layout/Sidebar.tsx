@@ -15,7 +15,7 @@ const nav = [
 
 export function Sidebar() {
   return (
-    <aside className="fixed left-0 top-0 h-screen w-56 bg-[#0d0d14] border-r border-[#1e1e28] flex flex-col z-20">
+    <aside className="sticky top-0 z-20 flex w-full shrink-0 flex-col border-b border-[#1e1e28] bg-[#0d0d14] md:fixed md:left-0 md:top-0 md:h-screen md:w-56 md:border-b-0 md:border-r">
       {/* Logo */}
       <div className="px-5 py-5 border-b border-[#1e1e28]">
         <div className="flex items-center gap-2.5">
@@ -30,14 +30,14 @@ export function Sidebar() {
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 px-3 py-4 space-y-0.5">
+      <nav aria-label="Main navigation" className="flex flex-row gap-1 overflow-x-auto px-2 py-2 md:flex-1 md:flex-col md:space-y-0.5 md:overflow-visible md:px-3 md:py-4">
         {nav.map(({ to, icon: Icon, label }) => (
           <NavLink
             key={to}
             to={to}
             end={to === "/"}
             className={({ isActive }: { isActive: boolean }) =>
-              `flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors ${
+              `flex shrink-0 items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors ${
                 isActive
                   ? "bg-blue-600/15 text-blue-400 font-medium"
                   : "text-zinc-500 hover:text-zinc-200 hover:bg-white/5"
@@ -51,7 +51,7 @@ export function Sidebar() {
       </nav>
 
       {/* Backend status indicator */}
-      <div className="px-4 py-3 border-t border-[#1e1e28]">
+      <div className="hidden border-t border-[#1e1e28] px-4 py-3 md:block">
         <BackendPing />
       </div>
     </aside>
@@ -62,11 +62,11 @@ function BackendPing() {
   const [ok, setOk] = React.useState<boolean | null>(null);
 
   React.useEffect(() => {
-    fetch("/health")
+    fetch("/ready")
       .then((r) => r.ok && setOk(true))
       .catch(() => setOk(false));
     const id = setInterval(() => {
-      fetch("/health")
+      fetch("/ready")
         .then((r) => r.ok && setOk(true))
         .catch(() => setOk(false));
     }, 15_000);
@@ -74,7 +74,7 @@ function BackendPing() {
   }, []);
 
   return (
-    <div className="flex items-center gap-2 text-xs">
+    <div role="status" aria-live="polite" className="flex items-center gap-2 text-xs">
       <span
         className={`w-1.5 h-1.5 rounded-full ${
           ok === null ? "bg-zinc-600 animate-pulse" : ok ? "bg-emerald-500" : "bg-red-500"
