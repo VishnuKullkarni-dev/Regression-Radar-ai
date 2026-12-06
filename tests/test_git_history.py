@@ -7,13 +7,16 @@ there is no mocking of subprocess — results are always real Git output.
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from regression_radar.git_history import (
     DataQuality,
+    GitOutputLimitExceeded,
     _default_bugfix_patterns,
+    _git,
     _is_shallow,
     get_commits,
     get_diff,
@@ -36,9 +39,11 @@ class TestValidateRepo:
         with pytest.raises(ValueError, match="does not exist"):
             validate_repo(tmp_path / "ghost")
 
-    def test_non_git_dir_raises(self, tmp_path: Path) -> None:
+    def test_non_git_dir_raises(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         plain_dir = tmp_path / "plain"
         plain_dir.mkdir()
+        # The elevated Windows runner may have a Git repository above its temp directory.
+        monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
         with pytest.raises(ValueError, match="Not a Git repository"):
             validate_repo(plain_dir)
 
@@ -164,6 +169,13 @@ class TestGetCommits:
         commits = get_commits(git_repo.path, max_commits=3)
         assert len(commits) == 3
 
+    def test_commit_log_output_is_capped_when_requested(self, git_repo: GitRepoFixture) -> None:
+        git_repo.write("f.txt", "x")
+        git_repo.commit("initial\n\n" + "large commit body " * 200)
+
+        with pytest.raises(GitOutputLimitExceeded, match="100-byte limit"):
+            get_commits(git_repo.path, max_output_bytes=100)
+
     def test_base_ref_range(self, git_repo: GitRepoFixture) -> None:
         git_repo.write("a.txt", "1")
         git_repo.commit("base commit")  # will be the base
@@ -233,8 +245,72 @@ class TestGetDiff:
 
         diff = get_diff(git_repo.path, base_ref="HEAD~1", head_ref="HEAD")
         assert "hello.py" in diff.changed_paths
-        assert diff.base_ref == "HEAD~1"
-        assert diff.head_ref == "HEAD"
+        assert len(diff.base_ref) == 40
+        assert len(diff.head_ref) == 40
+
+    def test_diff_output_is_capped_during_capture(self, git_repo: GitRepoFixture) -> None:
+        git_repo.write("large.txt", "old\n")
+        git_repo.commit("init")
+        git_repo.write("large.txt", "new line\n" * 10_000)
+        git_repo.commit("large change")
+
+        with pytest.raises(GitOutputLimitExceeded, match="100-byte limit"):
+            get_diff(
+                git_repo.path,
+                base_ref="HEAD~1",
+                head_ref="HEAD",
+                max_output_bytes=100,
+            )
+
+    def test_changed_path_output_is_capped_for_api_diff(
+        self, git_repo: GitRepoFixture, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from regression_radar import git_history
+
+        git_repo.write("file.py", "old = True\n")
+        git_repo.commit("init")
+        git_repo.write("file.py", "new = True\n")
+        git_repo.commit("change")
+        original = git_history._git_limited
+        name_limit = 4096
+
+        def bounded(args, cwd, *, max_stdout_bytes):
+            if "--name-only" in args:
+                assert max_stdout_bytes == name_limit
+                raise GitOutputLimitExceeded("changed-path output capped")
+            return original(args, cwd, max_stdout_bytes=max_stdout_bytes)
+
+        monkeypatch.setattr(git_history, "_git_limited", bounded)
+        with pytest.raises(GitOutputLimitExceeded, match="changed-path output capped"):
+            get_diff(
+                git_repo.path,
+                base_ref="HEAD~1",
+                head_ref="HEAD",
+                max_output_bytes=name_limit,
+            )
+
+    def test_repo_configured_external_diff_is_disabled(self, git_repo: GitRepoFixture) -> None:
+        git_repo.write("file.txt", "old\n")
+        git_repo.commit("init")
+        git_repo.write("file.txt", "new\n")
+        git_repo.commit("change")
+        git_repo._git("config", "diff.external", "missing-external-diff-command")
+
+        diff = get_diff(git_repo.path, base_ref="HEAD~1", head_ref="HEAD")
+        assert "+new" in diff.text
+
+    def test_diff_rejects_option_like_base_ref(self, git_repo: GitRepoFixture) -> None:
+        git_repo.write("file.txt", "safe")
+        git_repo.commit("init")
+        with pytest.raises(ValueError, match="Invalid Git reference"):
+            get_diff(git_repo.path, base_ref="--output=should-not-exist.txt", head_ref="HEAD")
+        assert not (git_repo.path / "should-not-exist.txt").exists()
+
+    def test_diff_rejects_control_characters_in_ref(self, git_repo: GitRepoFixture) -> None:
+        git_repo.write("file.txt", "safe")
+        git_repo.commit("init")
+        with pytest.raises(ValueError, match="Invalid Git reference"):
+            get_diff(git_repo.path, base_ref="HEAD\n--output=bad.txt", head_ref="HEAD")
 
     def test_diff_text_contains_unified_format(self, git_repo: GitRepoFixture) -> None:
         git_repo.write("f.py", "a = 1")
@@ -317,3 +393,16 @@ class TestDefaultBugfixPatterns:
         patterns = [re.compile(p, re.IGNORECASE) for p in _default_bugfix_patterns()]
         subject = "feat: add dark mode toggle"
         assert not any(p.search(subject) for p in patterns)
+
+
+class TestGitTimeout:
+    def test_git_timeout_is_converted_to_runtime_error(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        def timeout(*_args, **kwargs):
+            assert kwargs["timeout"] == 20
+            raise subprocess.TimeoutExpired("git", 20)
+
+        monkeypatch.setattr(subprocess, "run", timeout)
+        with pytest.raises(RuntimeError, match="20-second execution limit"):
+            _git(["status"], cwd=tmp_path)

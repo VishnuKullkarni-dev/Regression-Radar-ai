@@ -13,10 +13,12 @@ from __future__ import annotations
 import logging
 import re
 import subprocess
+import tempfile
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
+from threading import Thread
 
 logger = logging.getLogger(__name__)
 
@@ -152,6 +154,7 @@ def get_commits(
     repo_path: Path,
     *,
     max_commits: int = 2000,
+    max_output_bytes: int | None = None,
     base_ref: str | None = None,
     bugfix_patterns: list[str] | None = None,
     exclude_merges: bool = True,
@@ -185,8 +188,14 @@ def get_commits(
 
     compiled_patterns = [re.compile(p, re.IGNORECASE) for p in bugfix_patterns]
 
-    # Build git log command
-    rev_range = f"{base_ref}..HEAD" if base_ref else "HEAD"
+    # Resolve caller-controlled refs to object IDs before composing a revision range.
+    resolved_base = _resolve_commit(repo_path, base_ref) if base_ref else None
+    if base_ref and resolved_base is None:
+        logger.warning(
+            "Reference %r not found in %s; returning empty commit list.", base_ref, repo_path
+        )
+        return []
+    rev_range = f"{resolved_base}..HEAD" if resolved_base else "HEAD"
     cmd: list[str] = [
         "log",
         f"--format={_GIT_LOG_FORMAT}",
@@ -195,7 +204,11 @@ def get_commits(
         rev_range,
     ]
 
-    result = _git(cmd, cwd=repo_path, check=False)
+    result = (
+        _git(cmd, cwd=repo_path, check=False)
+        if max_output_bytes is None
+        else _git_limited(cmd, cwd=repo_path, max_stdout_bytes=max_output_bytes)
+    )
     if result.returncode != 0:
         if "unknown revision" in result.stderr or "bad revision" in result.stderr:
             logger.warning(
@@ -308,11 +321,16 @@ class RawDiff:
     changed_paths: list[str]  # Paths that changed (source paths for renames)
 
 
+class GitOutputLimitExceeded(RuntimeError):
+    """Raised when a Git subprocess exceeds its configured stdout limit."""
+
+
 def get_diff(
     repo_path: Path,
     *,
     base_ref: str = "HEAD",
     head_ref: str | None = None,
+    max_output_bytes: int | None = None,
 ) -> RawDiff:
     """
     Return the unified diff between *base_ref* and *head_ref*.
@@ -322,23 +340,36 @@ def get_diff(
     """
     repo_path = validate_repo(repo_path)
 
+    resolved_base = _resolve_commit(repo_path, base_ref)
+    if resolved_base is None:
+        raise RuntimeError("Base Git reference does not resolve to a commit.")
+
     refs: list[str]
     if head_ref is None:
         # Diff staged + unstaged changes against base
-        refs = [base_ref]
+        refs = [resolved_base]
         display_head = "WORKING_TREE"
     else:
-        refs = [base_ref, head_ref]
-        display_head = head_ref
+        resolved_head = _resolve_commit(repo_path, head_ref)
+        if resolved_head is None:
+            raise RuntimeError("Head Git reference does not resolve to a commit.")
+        refs = [resolved_base, resolved_head]
+        display_head = resolved_head
 
     diff_cmd = [
         "diff",
+        "--no-ext-diff",
+        "--no-textconv",
         "--unified=3",
         "--find-renames",
         "--diff-filter=ACDMRT",  # Added, Copied, Deleted, Modified, Renamed, Type-changed
         *refs,
     ]
-    diff_result = _git(diff_cmd, cwd=repo_path, check=False)
+    diff_result = (
+        _git(diff_cmd, cwd=repo_path, check=False)
+        if max_output_bytes is None
+        else _git_limited(diff_cmd, cwd=repo_path, max_stdout_bytes=max_output_bytes)
+    )
 
     if diff_result.returncode not in (0, 1):
         # git diff returns 1 when there are differences (not an error)
@@ -352,7 +383,11 @@ def get_diff(
         "--diff-filter=ACDMRT",
         *refs,
     ]
-    name_result = _git(name_cmd, cwd=repo_path, check=False)
+    name_result = (
+        _git(name_cmd, cwd=repo_path, check=False)
+        if max_output_bytes is None
+        else _git_limited(name_cmd, cwd=repo_path, max_stdout_bytes=max_output_bytes)
+    )
     changed_paths = [p.strip() for p in name_result.stdout.splitlines() if p.strip()]
 
     logger.info(
@@ -363,16 +398,101 @@ def get_diff(
     )
 
     return RawDiff(
-        base_ref=base_ref,
+        base_ref=resolved_base,
         head_ref=display_head,
         text=diff_result.stdout,
         changed_paths=changed_paths,
     )
 
 
+def _git_limited(
+    args: list[str], cwd: Path, *, max_stdout_bytes: int
+) -> subprocess.CompletedProcess[str]:
+    """Capture bounded Git stdout while retaining a per-process timeout."""
+    if max_stdout_bytes < 0:
+        raise ValueError("Git stdout limit must be non-negative.")
+
+    cmd = ["git", *args]
+    logger.debug("Running bounded-output command: %s (cwd=%s)", " ".join(cmd), cwd)
+    chunks: list[bytes] = []
+    captured = 0
+    exceeded = False
+
+    with tempfile.TemporaryFile() as stderr_file:
+        try:
+            process = subprocess.Popen(
+                cmd,
+                cwd=str(cwd),
+                stdout=subprocess.PIPE,
+                stderr=stderr_file,
+            )
+        except OSError as exc:
+            raise RuntimeError(f"Could not start Git command: {exc}") from exc
+
+        assert process.stdout is not None
+
+        def read_stdout() -> None:
+            nonlocal captured, exceeded
+            while True:
+                chunk = process.stdout.read(min(65_536, max_stdout_bytes - captured + 1))
+                if not chunk:
+                    return
+                if captured + len(chunk) > max_stdout_bytes:
+                    exceeded = True
+                    process.kill()
+                    return
+                chunks.append(chunk)
+                captured += len(chunk)
+
+        reader = Thread(target=read_stdout, daemon=True)
+        reader.start()
+        try:
+            returncode = process.wait(timeout=20)
+        except subprocess.TimeoutExpired as exc:
+            process.kill()
+            process.wait()
+            reader.join()
+            raise RuntimeError("Git command exceeded the 20-second execution limit.") from exc
+        reader.join()
+
+        if exceeded:
+            raise GitOutputLimitExceeded(
+                f"Git command output exceeded the {max_stdout_bytes}-byte limit."
+            )
+
+        stderr_file.seek(0)
+        stderr = stderr_file.read(1_000_001).decode("utf-8", errors="replace")
+        stdout = b"".join(chunks).decode("utf-8", errors="replace")
+        return subprocess.CompletedProcess(cmd, returncode, stdout, stderr)
+
+
 # ---------------------------------------------------------------------------
 # Utility helpers
 # ---------------------------------------------------------------------------
+
+
+def _resolve_commit(repo_path: Path, ref: str) -> str | None:
+    """Resolve an untrusted Git ref to a commit ID before using it in other commands."""
+    if (
+        not isinstance(ref, str)
+        or not ref
+        or len(ref) > 256
+        or ref.startswith("-")
+        or any(ord(char) < 32 or ord(char) == 127 for char in ref)
+    ):
+        raise ValueError("Invalid Git reference.")
+
+    result = _git(
+        ["rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"],
+        cwd=repo_path,
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    object_id = result.stdout.strip()
+    if not re.fullmatch(r"[0-9a-fA-F]{40,64}", object_id):
+        raise RuntimeError("Git returned an invalid commit object ID.")
+    return object_id
 
 
 def _git(
@@ -383,15 +503,19 @@ def _git(
     """Run a git subcommand and return the CompletedProcess."""
     cmd = ["git", *args]
     logger.debug("Running: %s (cwd=%s)", " ".join(cmd), cwd)
-    return subprocess.run(
-        cmd,
-        cwd=str(cwd),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=check,
-    )
+    try:
+        return subprocess.run(
+            cmd,
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=check,
+            timeout=20,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("Git command exceeded the 20-second execution limit.") from exc
 
 
 def _is_shallow(repo_path: Path) -> bool:
