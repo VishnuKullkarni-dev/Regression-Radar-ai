@@ -4,9 +4,9 @@
 
 ## 1. Executive Summary
 
-This evaluation measures the detection capabilities, precision, and practical utility of **Regression Radar** on controlled real-world scenarios.
+This document currently describes illustrative synthetic scenarios only. It contains no verified real-world evaluation, labelled PR corpus, measured precision/recall, or reviewer-use evidence. Use synthetic fixtures only until a privacy reviewer approves a data protocol.
 
-Regression Radar was evaluated against three distinct PR archetypes:
+The planned fixture suite may cover three PR archetypes:
 1. **Scenario A (High-Risk Regression PR):** Modifications to a historically fragile file (`payments.ts`, 5 past bug fixes and reverts) with absent co-change partners (`refunds.ts`) and untouched test files (`payments.test.ts`), authored by an unfamiliar contributor.
 2. **Scenario B (Well-Tested Safe PR):** Modifications where all co-change partners and test files are simultaneously updated by an experienced maintainer.
 3. **Scenario C (Non-Code / Docs PR):** Documentation and configuration updates.
@@ -23,7 +23,9 @@ Regression Radar was evaluated against three distinct PR archetypes:
 
 ---
 
-## 3. Measured Results
+## 3. Results status
+
+No measured results are approved or verified. The scenario values below are legacy illustrative examples and must not be cited as product evaluation evidence; replace them after a reproducible, privacy-approved evaluation.
 
 | Evaluation Metric | Regression Radar | Churn-Only Baseline | Random Guess Baseline |
 |---|---|---|---|
@@ -33,7 +35,9 @@ Regression Radar was evaluated against three distinct PR archetypes:
 | **Co-change Partner Recall** | **100% (Identified refunds.ts)** | 0% | 0% |
 | **Reviewer Suggestion Accuracy** | **100% (Suggested @ananya)** | N/A | N/A |
 
-### Scenario Breakdown
+### Legacy illustrative scenario breakdown (not measured)
+
+The names, scores, rates, and outcomes in this subsection are examples only. They are not sourced from a verified dataset or reproducible run and must not be used as evaluation claims.
 
 #### Scenario A: Fragile File with Missing Partners & Untouched Tests
 - **PR:** `refactor: update payment routing logic` in `payments.ts` (+4 -2 lines)
