@@ -36,7 +36,7 @@ import { Card, CardBody, CardHeader } from "../components/ui/Card";
 import { RiskBadge } from "../components/ui/Badge";
 import { ScoreGauge } from "../components/ui/ScoreGauge";
 import { SignalBar } from "../components/ui/SignalBar";
-import { runAnalysis } from "../api/client";
+import { runAnalysis, runAnalysisMarkdown } from "../api/client";
 import { useAnalysisStore } from "../store/analysisStore";
 import type { AnalysisResult, AnalyzeRequest } from "../types/api";
 
@@ -105,6 +105,8 @@ function RepoPathField({
         <input
           id="repo_path"
           type="text"
+          aria-invalid={Boolean(pathError)}
+          aria-describedby={pathError ? "repo_path_error" : !value.trim() ? "repo_path_help" : undefined}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder="C:\Users\you\my-repo"
@@ -122,7 +124,7 @@ function RepoPathField({
             : "bg-red-500/10 border border-red-500/20"
         }`}>
           <AlertTriangle className={`w-3.5 h-3.5 flex-shrink-0 mt-0.5 ${isGitHubError ? "text-violet-400" : "text-red-400"}`} />
-          <p className={`text-xs leading-relaxed ${isGitHubError ? "text-violet-300" : "text-red-400"}`}>
+          <p id="repo_path_error" role="alert" className={`text-xs leading-relaxed ${isGitHubError ? "text-violet-300" : "text-red-400"}`}>
             {pathError}
           </p>
         </div>
@@ -131,7 +133,7 @@ function RepoPathField({
         !value.trim() && (
           <div className="mt-1.5 flex items-start gap-1.5">
             <Info className="w-3 h-3 text-zinc-700 flex-shrink-0 mt-0.5" />
-            <p className="text-[11px] text-zinc-600 leading-relaxed">
+            <p id="repo_path_help" className="text-[11px] text-zinc-600 leading-relaxed">
               Enter the absolute path to a Git repository on your machine.{" "}
               <span className="font-mono text-zinc-700">
                 e.g. C:\Users\you\my-repo
@@ -154,7 +156,9 @@ export function AnalyzePR() {
     use_ai: false,
   });
   const [loading, setLoading] = useState(false);
+  const [apiToken, setApiToken] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [reportLoading, setReportLoading] = useState(false);
   const [result, setResult] = useState<AnalysisResult | null>(null);
   // Live path validation — updated on every keystroke
   const [pathError, setPathError] = useState<string | null>(null);
@@ -188,7 +192,7 @@ export function AnalyzePR() {
         ...form,
         pr_author_email: form.pr_author_email?.trim() || undefined,
       };
-      const data = await runAnalysis(req);
+      const data = await runAnalysis(req, apiToken);
       setResult(data);
       addRecord({
         id: crypto.randomUUID(),
@@ -222,6 +226,28 @@ export function AnalyzePR() {
     }
   }
 
+  async function handleDownloadReport() {
+    setReportLoading(true);
+    setError(null);
+    try {
+      const report = await runAnalysisMarkdown({
+        ...form,
+        pr_author_email: form.pr_author_email?.trim() || undefined,
+      }, apiToken);
+      const url = URL.createObjectURL(new Blob([report.markdown], { type: "text/markdown;charset=utf-8" }));
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = "regression-radar-report.md";
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (err: unknown) {
+      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+      setError(detail || "Could not create the Markdown report. Check the API connection and try again.");
+    } finally {
+      setReportLoading(false);
+    }
+  }
+
   return (
     <div className="p-8 max-w-6xl mx-auto">
       <div className="mb-8">
@@ -243,6 +269,14 @@ export function AnalyzePR() {
                 value={form.repo_path}
                 onChange={handlePathChange}
                 pathError={pathError}
+              />
+              <InputField
+                label="Local API token"
+                id="api_token"
+                value={apiToken}
+                onChange={setApiToken}
+                placeholder="Set REGRESSION_RADAR_API_TOKEN in the backend environment"
+                type="password"
               />
               <div className="grid grid-cols-2 gap-3">
                 <InputField
@@ -274,12 +308,12 @@ export function AnalyzePR() {
                 <div className="relative">
                   <input
                     type="checkbox"
-                    className="sr-only"
+                  className="peer sr-only"
                     checked={form.use_ai}
                     onChange={(e) => set("use_ai")(e.target.checked)}
                   />
                   <div
-                    className={`w-9 h-5 rounded-full transition-colors ${form.use_ai ? "bg-blue-600" : "bg-zinc-700"}`}
+                    className={`w-9 h-5 rounded-full transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-blue-400 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-[#111118] ${form.use_ai ? "bg-blue-600" : "bg-zinc-700"}`}
                   />
                   <div
                     className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${form.use_ai ? "translate-x-4" : ""}`}
@@ -310,7 +344,7 @@ export function AnalyzePR() {
               </button>
 
               {error && (
-                <div className="flex items-start gap-2.5 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2.5">
+                <div role="alert" className="flex items-start gap-2.5 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2.5">
                   <AlertTriangle className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" />
                   <p className="text-xs text-red-400 leading-relaxed">{error}</p>
                 </div>
@@ -325,7 +359,14 @@ export function AnalyzePR() {
             <EmptyAnalysis />
           )}
           {loading && <LoadingAnalysis />}
-          {result && <ResultPanel result={result} repoPath={form.repo_path} />}
+          {result && (
+            <ResultPanel
+              result={result}
+              repoPath={form.repo_path}
+              onDownloadReport={handleDownloadReport}
+              reportLoading={reportLoading}
+            />
+          )}
         </div>
       </div>
     </div>
@@ -354,22 +395,44 @@ function EmptyAnalysis() {
 
 function LoadingAnalysis() {
   return (
-    <Card className="p-8">
-      <div className="flex flex-col items-center text-center py-8">
-        <div className="w-12 h-12 border-2 border-blue-500/30 border-t-blue-500 rounded-full animate-spin mb-4" />
-        <p className="text-sm text-zinc-300 font-medium mb-1">Analysing repository…</p>
-        <p className="text-xs text-zinc-600">Reading Git history, scoring signals, detecting patterns</p>
-      </div>
-    </Card>
+    <div role="status" aria-live="polite" aria-busy="true">
+      <Card className="p-8">
+        <div className="flex flex-col items-center text-center py-8">
+          <div aria-hidden="true" className="w-12 h-12 border-2 border-blue-500/30 border-t-blue-500 rounded-full animate-spin mb-4" />
+          <p className="text-sm text-zinc-300 font-medium mb-1">Analysing repository…</p>
+          <p className="text-xs text-zinc-600">Reading Git history, scoring signals, detecting patterns</p>
+        </div>
+      </Card>
+    </div>
   );
 }
 
-function ResultPanel({ result, repoPath }: { result: AnalysisResult; repoPath: string }) {
+function ResultPanel({
+  result,
+  repoPath,
+  onDownloadReport,
+  reportLoading,
+}: {
+  result: AnalysisResult;
+  repoPath: string;
+  onDownloadReport: () => void;
+  reportLoading: boolean;
+}) {
   const [expanded, setExpanded] = useState(false);
   const repoName = repoPath.split(/[\\/]/).pop() ?? repoPath;
 
   return (
     <div className="space-y-5">
+      <div className="flex justify-end">
+        <button
+          type="button"
+          onClick={onDownloadReport}
+          disabled={reportLoading}
+          className="rounded-lg border border-[#2a2a38] px-3 py-2 text-xs text-zinc-300 hover:bg-white/[0.03] disabled:opacity-50"
+        >
+          {reportLoading ? "Preparing report…" : "Download Markdown report"}
+        </button>
+      </div>
       {/* Score hero */}
       <Card>
         <CardBody className="flex items-center gap-6">

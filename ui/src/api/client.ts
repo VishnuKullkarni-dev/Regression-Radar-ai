@@ -9,7 +9,7 @@ const http = axios.create({
 });
 
 export async function checkHealth(): Promise<HealthResponse> {
-  const { data } = await http.get<HealthResponse>("/health");
+  const { data } = await http.get<HealthResponse>("/ready");
   return data;
 }
 
@@ -18,14 +18,19 @@ export async function getConfig(): Promise<ScoringConfig> {
   return data;
 }
 
-export async function runAnalysis(req: AnalyzeRequest): Promise<AnalysisResult> {
-  const { data } = await http.post<AnalysisResult>("/api/v1/analyze", req);
+export async function runAnalysis(req: AnalyzeRequest, apiToken: string): Promise<AnalysisResult> {
+  const { data } = await http.post<AnalysisResult>("/api/v1/analyze", req, {
+    headers: { Authorization: `Bearer ${apiToken}` },
+  });
   return data;
 }
 
 export async function runAnalysisMarkdown(
   req: AnalyzeRequest,
+  apiToken: string,
 ): Promise<{ markdown: string; overall_score: string; category: string }> {
-  const { data } = await http.post("/api/v1/analyze/markdown", req);
+  const { data } = await http.post("/api/v1/analyze/markdown", req, {
+    headers: { Authorization: `Bearer ${apiToken}` },
+  });
   return data;
 }
