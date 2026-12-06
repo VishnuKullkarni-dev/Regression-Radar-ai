@@ -108,8 +108,16 @@ Regression Radar includes a ready-to-run GitHub Action workflow in [`.github/wor
 
 On every pull request, it runs analysis against the base branch and posts a formatted, sticky comment to the PR discussion. Subsequent commits update the comment without spamming notifications.
 
+The workflow is disabled unless the repository variable `REGRESSION_RADAR_PILOT_ENABLED` is explicitly set to `true`. Do not enable it before privacy and repository approval.
+
+## Local Container Setup
+
+For the loopback-only API and production-built UI, follow [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md). The service reads approved local clones through a read-only mount; it does not deploy or process a hosted PR by itself.
+
 ---
 
 ## Evaluation & Metrics
 
 See [`docs/EVALUATION.md`](docs/EVALUATION.md) for detailed evaluation methodology, benchmark comparisons against trivial churn/random baselines, and transparent limitations.
+
+Docker/Compose, dependency-audit, image-digest and release-gate commands are documented in [docs/RELEASE-VALIDATION.md](docs/RELEASE-VALIDATION.md).
