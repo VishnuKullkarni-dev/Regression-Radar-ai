@@ -1,12 +1,57 @@
 services:
   regression-radar:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: regression-radar-api:local
+    command: ["uvicorn", "regression_radar.api:app", "--host", "0.0.0.0", "--port", "8000", "--log-level", "${LOG_LEVEL:-info}"]
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
-      - LOG_LEVEL=INFO
-      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      REGRESSION_RADAR_API_TOKEN: ${REGRESSION_RADAR_API_TOKEN:?Set a local API token in .env}
+      REGRESSION_RADAR_ALLOWED_ROOTS: /repos
+      WEIGHTS_CONFIG: ${WEIGHTS_CONFIG:-}
     volumes:
-      # Optional: mount local repository storage
-      - .:/app/mounted-repo:ro
+      - type: bind
+        source: ${REGRESSION_RADAR_REPO_ROOT:?Set a host directory containing approved local clones in .env}
+        target: /repos
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/ready', timeout=2)"]
+      interval: 30s
+      timeout: 3s
+      start_period: 10s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./ui
+      dockerfile: Dockerfile
+    image: regression-radar-ui:local
+    ports:
+      - "127.0.0.1:5173:8080"
+    depends_on:
+      regression-radar:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/ready"]
+      interval: 30s
+      timeout: 3s
+      start_period: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
